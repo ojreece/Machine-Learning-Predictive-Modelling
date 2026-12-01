@@ -48,6 +48,9 @@ library(lmtest)
 #This makes select() always mean dplyr's, whatever else is loaded. MASS functions are called with MASS::
 select <- dplyr::select
 
+#install.packages("lightgbm")
+library(lightgbm)
+
 ```
 
 ```{r}
@@ -1281,9 +1284,52 @@ pred_test_xgb <- predict(xgb_final, dtest)
 xgb_results <- eval_metrics(y_test, pred_test_xgb, mean(c(y_train, y_valid)))
 ```
 
+## LightGBM (essentially the inverse of XGBoost - XGBoost is vertical, LightGBM is horizontal - grows leaf wise not depth wise)
+```{r, warning = FALSE}
+
+#currently default options. adjust as needed. delete unchanged arguments (default doesn't need specification)
+#https://www.rdocumentation.org/packages/lightgbm/versions/4.7.0/topics/lightgbm
+#https://proceedings.neurips.cc/paper_files/paper/2017/file/6449f44a102fde848669bdd9eb6b76fa-Paper.pdf
+#package already installed --> "lightgbm"
+lgb_train <- lgb.Dataset(data = x_train, label = y_train)
+lgb_valid <- lgb.Dataset(data = x_valid, label = y_valid, reference = lgb_train)
+
+lgb_param <- list(
+  objective = "regression",
+  metric = "rmse",
+  learning_rate = 0.01,
+  max_depth = 3,
+  num_leaves = 7,
+  bagging_fraction = 0.7,
+  bagging_freq = 1,
+  feature_fraction = 0.7,
+  min_data_in_leaf = 10)
+
+set.seed(12012026)
+lGBM <- lgb.train(params = lgb_param,
+                  data = lgb_train,
+                  nrounds = 1000L,
+                  valids = list(valid = lgb_valid),
+                  early_stopping_rounds = 50,
+                  verbose = -1L,
+                  eval_freq = 50L)
+
+best_nrounds_lgb <- lGBM$best_iter
+cat("LightGBM rounds used for the final fit:", best_nrounds_lgb, "\n")
+
+#refit on Train + Valid, then score Test once
+lgb_trainvalid <- lgb.Dataset(data = rbind(x_train, x_valid), label = c(y_train, y_valid))
+set.seed(12012026)
+lGBM_final <- lgb.train(params = lgb_param, data = lgb_trainvalid,
+                        nrounds = best_nrounds_lgb, verbose = -1L)
+
+pred_test_lgb <- predict(lGBM_final, x_test)
+lgb_results <- eval_metrics(y_test, pred_test_lgb, mean(c(y_train, y_valid)))
+```
+
 ## Model Comparison
 
-All three models are scored on the same Test rows with the same outcome. RMSE and MAE are in percentage
+All four models are scored on the same Test rows with the same outcome. RMSE and MAE are in percentage
 points of log return (lower is better), and each is shown next to the baseline that always predicts the
 training average. Directional accuracy is the share of days where the model correctly called up (a return above zero)
 versus not up (zero or down), next to the share that always predicting the more common of the two would get.
@@ -1294,16 +1340,12 @@ versus not up (zero or down), next to the share that always predicting the more 
 model_comparison <- bind_rows(Ridge = ridge_results,
                               `Random Forest` = rf_results,
                               XGBoost = xgb_results,
+                              LightGBM = lgb_results,
                               .id = "model")
 
 model_comparison |>
   kable(digits = 3) |>
   kable_styling(font_size = 9)
-```
-
-## LightGBM (essentially the inverse of XGBoost - XGBoost is vertical, LightGBM is horizontal)
-```{}
-light <- MODEL MODEL MODEL
 ```
 
 ## LSTM Network
